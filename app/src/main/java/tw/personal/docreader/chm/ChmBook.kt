@@ -94,6 +94,9 @@ class ChmBook(
         }
 
         tocNodes = parseToc()
+        // 上一章／下一章與「第 N 節」要照 .hhc 目錄順序走，而不是封存檔裡的檔名排序
+        // （檔名排序會讓「飛行人」的下一章變成同字首的「飛行掃帚」）。
+        htmlPageNames = readingOrder(tocNodes, htmlPageNames)
 
         val homeBytes = archive.systemRecords[2]?.let { ChmEncoding.trimTrailingNulls(it) }
         val homeRaw = if (homeBytes != null && homeBytes.isNotEmpty()) {
@@ -371,5 +374,23 @@ class ChmBook(
 
     override fun close() {
         archive.close()
+    }
+
+    companion object {
+        /**
+         * 閱讀順序：先依目錄出現順序排出目錄指到的頁面（同一頁只取第一次），
+         * 再把目錄沒列到的頁面依原本封存檔順序接在後面，確保每一頁都還在清單裡。
+         */
+        internal fun readingOrder(toc: List<TocNode>, archivePages: List<String>): List<String> {
+            if (toc.isEmpty()) return archivePages
+            val available = archivePages.toHashSet()
+            val ordered = LinkedHashSet<String>(archivePages.size * 2)
+            for (node in toc) {
+                val path = node.targetPath
+                if (path.isNotEmpty() && path in available) ordered.add(path)
+            }
+            for (page in archivePages) ordered.add(page)
+            return ordered.toList()
+        }
     }
 }

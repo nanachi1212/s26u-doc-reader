@@ -8,13 +8,18 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Clear
+import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -31,22 +36,25 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import kotlin.math.roundToInt
 import tw.personal.docreader.domain.ChmEncodingOverride
 import tw.personal.docreader.domain.ReaderPreferences
 import tw.personal.docreader.domain.ReadingTheme
 import tw.personal.docreader.domain.SearchHit
 import tw.personal.docreader.domain.TocNode
+import tw.personal.docreader.domain.TocTree
 import tw.personal.docreader.ui.SearchUiState
-import kotlin.math.roundToInt
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -55,8 +63,26 @@ fun TocSheet(
     nodes: List<TocNode>,
     onSelectNode: (TocNode) -> Unit,
     onDismiss: () -> Unit,
+    currentIndex: Int = -1,
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val hasChildren = remember(nodes) { TocTree.hasChildren(nodes) }
+    val anyParent = remember(hasChildren) { hasChildren.any { it } }
+    val allParents = remember(hasChildren) { hasChildren.indices.filter { hasChildren[it] }.toSet() }
+    var expanded by remember(nodes, currentIndex) { mutableStateOf(TocTree.initialExpanded(nodes, currentIndex)) }
+    var query by remember { mutableStateOf("") }
+    val filtering = query.isNotBlank()
+    val rows = remember(nodes, expanded, query) {
+        if (filtering) TocTree.filterIndices(nodes, query) else TocTree.visibleIndices(nodes, expanded)
+    }
+    val listState = rememberLazyListState()
+
+    // 打開目錄時直接捲到目前章節，不用從頭找。
+    LaunchedEffect(nodes, currentIndex) {
+        val pos = rows.indexOf(currentIndex)
+        if (pos > 0) listState.scrollToItem((pos - 2).coerceAtLeast(0))
+    }
+
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
@@ -68,12 +94,41 @@ fun TocSheet(
                 .padding(bottom = 24.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            Text(
-                text = "目錄 · $title",
-                style = MaterialTheme.typography.titleMedium,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = "目錄 · $title",
+                    style = MaterialTheme.typography.titleMedium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+                if (anyParent && !filtering) {
+                    val allOpen = expanded.containsAll(allParents)
+                    TextButton(onClick = { expanded = if (allOpen) emptySet() else allParents }) {
+                        Text(if (allOpen) "全部收合" else "全部展開")
+                    }
+                }
+            }
+            if (nodes.size > 8) {
+                OutlinedTextField(
+                    value = query,
+                    onValueChange = { query = it },
+                    modifier = Modifier.fillMaxWidth(),
+                    singleLine = true,
+                    placeholder = { Text("搜尋章節標題（繁簡互通）") },
+                    leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
+                    trailingIcon = {
+                        if (query.isNotEmpty()) {
+                            IconButton(onClick = { query = "" }) {
+                                Icon(Icons.Default.Clear, contentDescription = "清除")
+                            }
+                        }
+                    },
+                )
+            }
             HorizontalDivider()
             if (nodes.isEmpty()) {
                 Text(
@@ -82,14 +137,24 @@ fun TocSheet(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(vertical = 20.dp),
                 )
+            } else if (rows.isEmpty()) {
+                Text(
+                    text = "沒有符合「${query.trim()}」的章節。",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(vertical = 20.dp),
+                )
             } else {
                 LazyColumn(
+                    state = listState,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(400.dp),
+                        .height(460.dp),
                     verticalArrangement = Arrangement.spacedBy(2.dp),
                 ) {
-                    items(nodes) { node ->
+                    items(rows, key = { it }) { index ->
+                        val node = nodes[index]
+                        val isCurrent = index == currentIndex
                         val indent = (node.depth * 16).coerceAtMost(80).dp
                         Row(
                             modifier = Modifier
@@ -98,15 +163,41 @@ fun TocSheet(
                                     onSelectNode(node)
                                     onDismiss()
                                 }
-                                .padding(start = indent, top = 8.dp, bottom = 8.dp, end = 6.dp),
+                                .padding(start = indent, top = 2.dp, bottom = 2.dp, end = 6.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
+                            if (hasChildren[index] && !filtering) {
+                                val isOpen = index in expanded
+                                IconButton(
+                                    onClick = { expanded = if (isOpen) expanded - index else expanded + index },
+                                    modifier = Modifier.size(36.dp),
+                                ) {
+                                    Icon(
+                                        imageVector = if (isOpen) {
+                                            Icons.Default.KeyboardArrowDown
+                                        } else {
+                                            Icons.AutoMirrored.Filled.KeyboardArrowRight
+                                        },
+                                        contentDescription = if (isOpen) "收合" else "展開",
+                                    )
+                                }
+                            } else {
+                                Spacer(modifier = Modifier.width(36.dp))
+                            }
                             Text(
                                 text = node.title,
                                 style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = if (isCurrent) FontWeight.SemiBold else null,
+                                color = if (isCurrent) {
+                                    MaterialTheme.colorScheme.primary
+                                } else {
+                                    MaterialTheme.colorScheme.onSurface
+                                },
                                 maxLines = 2,
                                 overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .padding(vertical = 6.dp),
                             )
                             if (node.pageIndex >= 0) {
                                 Text(

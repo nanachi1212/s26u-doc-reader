@@ -57,6 +57,10 @@ class ChmArchiveAndEncodingTest {
                 assertTrue("Pages empty in $fixtureName", book.pages.size >= 2)
                 assertTrue("Title blank in $fixtureName", book.title.isNotBlank())
 
+                // 上一章／下一章照目錄順序走：pages 的開頭就是目錄指到的頁面順序。
+                val tocTargets = book.toc.map { it.targetPath }.filter { it in book.pages }.distinct()
+                assertEquals("Reading order not TOC order in $fixtureName", tocTargets, book.pages.take(tocTargets.size))
+
                 // Verify Traditional<->Simplified inter-matching across every encoding.
                 val hitsTrad = book.search("電腦")
                 val hitsSimp = book.search("电脑")
