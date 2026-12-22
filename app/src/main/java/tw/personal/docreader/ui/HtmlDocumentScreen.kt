@@ -52,6 +52,7 @@ import tw.personal.docreader.domain.ChmEncodingOverride
 import tw.personal.docreader.domain.ReaderPreferences
 import tw.personal.docreader.domain.ReadingTheme
 import tw.personal.docreader.domain.SearchHit
+import tw.personal.docreader.domain.TocTree
 import tw.personal.docreader.ui.components.ReaderSettingsSheet
 import tw.personal.docreader.ui.components.SearchResultsSheet
 import tw.personal.docreader.ui.components.TocSheet
@@ -315,6 +316,11 @@ fun HtmlDocumentScreen(
                 }
             },
             onDismiss = { showTocSheet = false },
+            currentIndex = TocTree.currentIndex(
+                nodes = readerState.book.toc,
+                currentPage = readerState.currentPage,
+                currentFragment = readerState.currentFragment,
+            ),
         )
     }
 
